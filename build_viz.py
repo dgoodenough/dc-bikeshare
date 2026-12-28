@@ -14,7 +14,7 @@ DATA_PATH = "map_data.json"
 OUT_PATH = "bikeshare_map.html"
 
 print("Reading map data...")
-with open(DATA_PATH) as f:
+with open(DATA_PATH, encoding="utf-8") as f:
     json_data = f.read().strip()
 
 # Validate it parses
@@ -31,8 +31,9 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
-  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; background: #1a1a2e; color: #e0e0e0; }
-  #map { width: 100%; height: calc(100vh - 120px); }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; background: #1a1a2e; color: #e0e0e0; display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+  .map-wrap { position: relative; flex: 1; min-height: 0; }
+  #map { width: 100%; height: 100%; }
   .controls {
     height: 120px; background: #16213e; padding: 12px 24px;
     display: flex; flex-direction: column; justify-content: center; gap: 8px;
@@ -103,7 +104,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
   .leaflet-popup-tip { display: none !important; }
 
   .chart-panel {
-    position: fixed; left: 16px; bottom: 136px; z-index: 1000;
+    position: absolute; left: 16px; bottom: 16px; z-index: 1000;
     width: min(560px, calc(100vw - 32px));
     background: rgba(22, 33, 62, 0.97); border: 1px solid #0f3460; border-radius: 8px;
     box-shadow: 0 4px 16px rgba(0,0,0,0.5); padding: 12px 14px 10px;
@@ -138,10 +139,18 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
   .chart-tip .row { display: flex; justify-content: space-between; gap: 14px; }
   .chart-tip .sw { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
   .chart-hint { font-size: 11px; color: #8a8aa3; margin-top: 4px; }
+
+  @media (max-width: 760px) {
+    .controls { height: auto; padding: 10px 16px 14px; }
+    .controls-top { flex-wrap: wrap; gap: 6px 12px; }
+    .month-label { font-size: 22px; min-width: 0; }
+    .stats { order: 1; width: 100%; flex-wrap: wrap; gap: 2px 14px; font-size: 12px; }
+  }
 </style>
 </head>
 <body>
 
+<div class="map-wrap">
 <div id="map"></div>
 
 <div class="chart-panel" id="chartPanel" role="dialog" aria-labelledby="chartTitle">
@@ -155,6 +164,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
   <div class="chart-legend" id="chartLegend"></div>
   <div class="chart-wrap" id="chartWrap"><div class="chart-tip" id="chartTip"></div></div>
   <div class="chart-hint">Click a bar to jump the map to that month.</div>
+</div>
 </div>
 
 <div class="controls">
@@ -380,7 +390,7 @@ function openChart(s) {
   document.getElementById('chartTitle').textContent = name;
   document.getElementById('chartSub').textContent = !active.length ? 'No rides'
     : dockless
-      ? `~200 m area at ${s.lat.toFixed(3)}, ${s.lng.toFixed(3)} · ${tot.toLocaleString()} rides · ${range}`
+      ? `~1 km area at ${s.lat.toFixed(2)}, ${s.lng.toFixed(2)} · ${tot.toLocaleString()} rides · ${range}`
       : `${tot.toLocaleString()} rides · ${Math.round(100 * totE / tot)}% electric · ${range}`;
   // A single series needs no legend; the title names it
   document.getElementById('chartLegend').innerHTML = dockless ? '' :
@@ -394,7 +404,7 @@ function openChart(s) {
 
   const svg = svgEl('svg', { viewBox: `0 0 ${CW} ${CH}`, role: 'img',
     'aria-label': dockless
-      ? `Monthly dockless e-bike rides near ${s.lat.toFixed(3)}, ${s.lng.toFixed(3)}, ${MONTHS[0]} to ${MONTHS[MONTHS.length - 1]}`
+      ? `Monthly dockless e-bike rides near ${s.lat.toFixed(2)}, ${s.lng.toFixed(2)}, ${MONTHS[0]} to ${MONTHS[MONTHS.length - 1]}`
       : `Monthly rides at ${s.name}, electric and classic, ${MONTHS[0]} to ${MONTHS[MONTHS.length - 1]}` });
 
   for (let i = 0; i <= 4; i++) {
@@ -483,6 +493,9 @@ slider.max = MONTHS.length - 1;
 slider.addEventListener('input', () => renderMonth(parseInt(slider.value)));
 
 document.addEventListener('keydown', (e) => {
+  // A focused slider or button already handles these keys itself
+  if (e.target === slider && e.key.startsWith('Arrow')) return;
+  if (e.target.tagName === 'BUTTON' && e.key === ' ') return;
   if (e.key === 'ArrowLeft' && slider.value > 0) {
     slider.value = parseInt(slider.value) - 1;
     renderMonth(parseInt(slider.value));
@@ -539,7 +552,7 @@ renderMonth(0);
 
 html = HTML_TEMPLATE.replace('__JSON_DATA__', json_data)
 
-with open(OUT_PATH, "w") as f:
+with open(OUT_PATH, "w", encoding="utf-8") as f:
     f.write(html)
 
 import os

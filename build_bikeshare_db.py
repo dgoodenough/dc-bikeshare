@@ -74,14 +74,20 @@ def generate_file_urls():
 
 
 def download_file(url, dest_path):
-    """Download a file with progress indication. Returns True on success."""
+    """
+    Download a file with progress indication. Returns True on success, False if the
+    file isn't published (404). Any other failure raises, so a network problem can't
+    pass for "not published yet". Writes to a .part file first, so an interrupted
+    download is never mistaken for a finished one.
+    """
+    part_path = Path(f"{dest_path}.part")
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "BikeShareDataPipeline/1.0"})
         with urllib.request.urlopen(req, timeout=120) as resp:
             total = resp.headers.get("Content-Length")
             total = int(total) if total else None
 
-            with open(dest_path, "wb") as f:
+            with open(part_path, "wb") as f:
                 downloaded = 0
                 while True:
                     chunk = resp.read(1024 * 256)  # 256KB chunks
@@ -97,14 +103,14 @@ def download_file(url, dest_path):
                         mb = downloaded / 1024 / 1024
                         print(f"\r    {mb:.1f} MB", end="", flush=True)
                 print()
+        if total is not None and downloaded != total:
+            raise OSError(f"Incomplete download of {url}: got {downloaded} of {total} bytes")
+        os.replace(part_path, dest_path)
         return True
     except urllib.error.HTTPError as e:
         if e.code == 404:
             return False  # file doesn't exist yet (future month)
         raise
-    except urllib.error.URLError as e:
-        print(f"\n    Network error: {e}")
-        return False
 
 
 def normalize_row(header_map, raw_row):
@@ -134,7 +140,9 @@ def extract_and_iterate_csv(zip_path):
     Handles zips containing one or multiple CSVs.
     """
     with zipfile.ZipFile(zip_path, "r") as zf:
-        csv_names = [n for n in zf.namelist() if n.lower().endswith(".csv")]
+        # Zips made on a Mac carry "__MACOSX/._name.csv" metadata files that aren't CSVs
+        csv_names = [n for n in zf.namelist()
+                     if n.lower().endswith(".csv") and not n.startswith("__MACOSX/")]
         if not csv_names:
             print(f"    WARNING: No CSV files found in {zip_path}")
             return
@@ -178,7 +186,7 @@ def main():
         dest = raw_dir / filename
         label = f"{year}-{month:02d}"
 
-        if dest.exists() and dest.stat().st_size > 0:
+        if dest.exists() and zipfile.is_zipfile(dest):
             print(f"  [{label}] Already downloaded, skipping.")
             downloaded_files.append((year, month, dest))
             continue
