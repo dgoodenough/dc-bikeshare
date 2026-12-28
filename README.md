@@ -27,6 +27,12 @@ file: no pandas, no build tooling, no API keys.
   macro story is e-bikes overtaking classic. Up close you can watch stations appear
   and disappear, including a few that clearly got shifted a block during construction
   and moved back a few months later.
+- **Answers the original question.** Search for any station, or open the rankings:
+  fewest rides, closed stations (with the likely replacement when one opened nearby),
+  fewest e-bikes, and most rides.
+- **Charts any area, or the whole system.** Draw a loop around an area to see its
+  ridership history, and the rankings narrow to the stations inside it. The system
+  chart adds up every station and dockless ride. Any chart can expand to fill the map.
 - **Runs on nothing, on purpose.** The whole pipeline is standard-library Python, and
   the map is a single self-contained HTML file with the data embedded. No
   dependencies to install, no server, no keys. It opens in any browser and should
