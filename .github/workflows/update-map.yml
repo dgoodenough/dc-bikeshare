@@ -1,0 +1,40 @@
+name: Update map
+
+on:
+  schedule:
+    # New months have been published between the 3rd and 9th. Runs with nothing new
+    # finish in seconds.
+    - cron: "17 14 6,10,15 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency: update-map
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python update_map.py
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet; then
+            echo "Nothing to publish"
+            exit 0
+          fi
+          month=$(python -c "import json; print(json.load(open('map_data.json'))['months'][-1])")
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Update map data through $month"
+          git push
+          # Pushes made with the workflow token don't start a Pages build themselves
+          gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"

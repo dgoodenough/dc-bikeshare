@@ -1,17 +1,29 @@
 """
-Extract station-level monthly data for the interactive map visualization.
-Run this locally — it queries the SQLite DB and writes a compact JSON file.
+Aggregate every monthly trip file into the compact JSON the map is built from.
+Reads the zips in raw/ directly (downloading any that are missing), one process per
+CPU core, so it doesn't need the SQLite DB and takes about a minute.
 
 Usage (in notebook or terminal):
     %run extract_map_data.py
     # or: python extract_map_data.py
 """
 
-import sqlite3
+import csv
+import io
 import json
+import re
+import zipfile
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
+from build_bikeshare_db import RAW_DIR, download_all
 from merge_stations import merge_stations
+
+OUTPUT = "map_data.json"
+
+# Dockless rides have no station name. The source rounds their coordinates to
+# 2 decimals, so 0.01 degree cells (~1 km) are as fine as they get.
+GRID = 0.01
 
 # Rides to look back over when placing a station
 MIN_LOCATION_RIDES = 20
@@ -47,113 +59,103 @@ def first_location(bins_by_month):
     return round(sum(s[1] for s in spots) / n, 6), round(sum(s[2] for s in spots) / n, 6)
 
 
-OUTPUT = "map_data.json"
+def read_month(zip_path):
+    """
+    Aggregate one zip. Returns (trips, stations, dockless):
+      stations: {(name, year_month): [electric, classic, {(lat, lng) bin: [rides, lat_sum, lng_sum]}]}
+      dockless: {(lat_cell, lng_cell, year_month): rides}
+    """
+    trips, stations, dockless = 0, {}, {}
+    with zipfile.ZipFile(zip_path) as zf:
+        # Zips made on a Mac carry "__MACOSX/._name.csv" metadata files that aren't CSVs
+        csv_names = [n for n in zf.namelist()
+                     if n.lower().endswith(".csv") and not n.startswith("__MACOSX/")]
+        for csv_name in csv_names:
+            with zf.open(csv_name) as raw:
+                reader = csv.reader(io.TextIOWrapper(raw, encoding="utf-8-sig", errors="replace"))
+                header = [h.strip().lower() for h in next(reader)]
+                # A renamed column raises here instead of quietly dropping a month
+                i_name, i_start, i_type, i_lat, i_lng = (header.index(c) for c in (
+                    "start_station_name", "started_at", "rideable_type", "start_lat", "start_lng"))
+                for row in reader:
+                    trips += 1
+                    if not row[i_lat] or not row[i_lng]:
+                        continue
+                    lat, lng = float(row[i_lat]), float(row[i_lng])
+                    ym = row[i_start][:7]
+                    name = row[i_name].strip()
+                    electric = "electric" in row[i_type].lower()
+                    if name:
+                        s = stations.setdefault((name, ym), [0, 0, {}])
+                        s[0 if electric else 1] += 1
+                        spot = s[2].setdefault((round(lat, 4), round(lng, 4)), [0, 0.0, 0.0])
+                        spot[0] += 1
+                        spot[1] += lat
+                        spot[2] += lng
+                    elif electric:
+                        cell = (round(lat / GRID), round(lng / GRID), ym)
+                        dockless[cell] = dockless.get(cell, 0) + 1
+    if not trips:
+        raise ValueError(f"No trips found in {zip_path}")
+    for *_, ym in [*stations, *dockless]:
+        if not re.fullmatch(r"20\d\d-[01]\d", ym):
+            raise ValueError(f"Unexpected date format in {zip_path}: {ym!r}")
+    return trips, stations, dockless
 
-db = sqlite3.connect("capitalbikeshare.db")
-db.row_factory = sqlite3.Row
 
-print("Querying all station monthly data (this may take a few minutes)...")
+def extract(zip_paths):
+    """Combine monthly zips into {"trips", "months", "stations", "dockless"}."""
+    trips, stations, bins, cells, months = 0, {}, {}, {}, set()
+    with ProcessPoolExecutor() as pool:
+        for n, month_stations, month_dockless in pool.map(read_month, zip_paths):
+            trips += n
+            # A file can hold a few rides that started late in the previous month
+            for (name, ym), (e, c, spots) in month_stations.items():
+                months.add(ym)
+                info = stations.setdefault(name, {"lat": None, "lng": None, "months": {}})
+                counts = info["months"].setdefault(ym, {"e": 0, "c": 0})
+                counts["e"] += e
+                counts["c"] += c
+                pooled = bins.setdefault(name, {}).setdefault(ym, {})
+                for spot, sums in spots.items():
+                    pooled[spot] = [a + b for a, b in zip(pooled.get(spot, (0, 0.0, 0.0)), sums)]
+            for (lat, lng, ym), n in month_dockless.items():
+                months.add(ym)
+                cell = cells.setdefault((lat, lng), {})
+                cell[ym] = cell.get(ym, 0) + n
 
-# 1. Station monthly data — no geographic filter
-station_monthly = db.execute("""
-    SELECT
-        start_station_name AS name,
-        year_month,
-        ROUND(start_lat, 4) AS lat_bin,
-        ROUND(start_lng, 4) AS lng_bin,
-        COUNT(*) AS rides,
-        SUM(start_lat) AS lat_sum,
-        SUM(start_lng) AS lng_sum,
-        SUM(CASE WHEN is_electric = 1 THEN 1 ELSE 0 END) AS electric,
-        SUM(CASE WHEN is_electric = 0 THEN 1 ELSE 0 END) AS classic
-    FROM trips
-    WHERE start_station_name != ''
-      AND start_lat IS NOT NULL
-      AND start_lng IS NOT NULL
-    GROUP BY start_station_name, year_month, lat_bin, lng_bin
-    ORDER BY start_station_name, year_month
-""")
+    months = sorted(months)
+    stations = dict(sorted(stations.items()))
 
-# Organize into {station_name: {lat, lng, months: {ym: {e, c}}}}
-stations = {}
-bins = {}
-for r in station_monthly:
-    name, ym = r["name"], r["year_month"]
-    if name not in stations:
-        stations[name] = {"lat": None, "lng": None, "months": {}}
-        bins[name] = {}
-    month = stations[name]["months"].setdefault(ym, {"e": 0, "c": 0})
-    month["e"] += r["electric"]
-    month["c"] += r["classic"]
-    bins[name].setdefault(ym, {})[(r["lat_bin"], r["lng_bin"])] = (
-        r["rides"], r["lat_sum"], r["lng_sum"])
+    # Fold renamed / re-docked stations into one record each (see merge_stations.py).
+    # Merging compares first locations: a temporary dock often logs its last rides back at
+    # the original spot, so comparing current ones would fold it into the original.
+    for name, info in stations.items():
+        info["lat"], info["lng"] = first_location(bins[name])
+    merge_stations(stations, months)
+    for name, info in stations.items():
+        info["lat"], info["lng"] = current_location(bins[name])
 
-for name, info in stations.items():
-    info["lat"], info["lng"] = first_location(bins[name])
+    dockless = {}
+    for (lat, lng), counts in sorted(cells.items()):
+        lat, lng = round(lat * GRID, 2), round(lng * GRID, 2)
+        dockless[f"{lat:.2f},{lng:.2f}"] = {"lat": lat, "lng": lng, "months": counts}
 
-print(f"  Unique stations: {len(stations)}")
+    return {"trips": trips, "months": months, "stations": stations, "dockless": dockless}
 
-# 2. Dockless rides: aggregate into 0.01 degree cells (~1 km)
-#    These are rides with no station name but valid lat/lng. The source rounds their
-#    coordinates to 2 decimals, so no finer grid is possible.
-print("Querying dockless e-bike rides (may also take a few minutes)...")
 
-GRID = 0.01  # ~1 km cells
+def main():
+    zip_paths = [path for _, _, path in download_all(Path(RAW_DIR))]
+    print(f"\nAggregating {len(zip_paths)} months...")
+    data = extract(zip_paths)
+    print(f"  {data['trips']:,} trips, {data['months'][0]} to {data['months'][-1]}")
+    print(f"  {len(data['stations'])} stations, {len(data['dockless'])} dockless cells")
+    with open(OUTPUT, "w", encoding="utf-8") as f:
+        json.dump(data, f, separators=(",", ":"))
+    print(f"\nWrote {OUTPUT}")
 
-dockless_monthly = db.execute("""
-    SELECT
-        ROUND(start_lat / {grid}, 0) * {grid} AS glat,
-        ROUND(start_lng / {grid}, 0) * {grid} AS glng,
-        year_month,
-        COUNT(*) AS cnt
-    FROM trips
-    WHERE (start_station_name = '' OR start_station_name IS NULL)
-      AND start_lat IS NOT NULL
-      AND is_electric = 1
-    GROUP BY glat, glng, year_month
-""".format(grid=GRID)).fetchall()
 
-print(f"  Dockless grid-month rows: {len(dockless_monthly)}")
-
-# Organize into grid cells
-dockless = {}
-for r in dockless_monthly:
-    key = f"{r['glat']:.3f},{r['glng']:.3f}"
-    if key not in dockless:
-        dockless[key] = {"lat": r["glat"], "lng": r["glng"], "months": {}}
-    dockless[key]["months"][r["year_month"]] = r["cnt"]
-
-print(f"  Unique grid cells: {len(dockless)}")
-
-# 3. Get all months
-months = [r[0] for r in db.execute(
-    "SELECT DISTINCT year_month FROM trips ORDER BY year_month"
-).fetchall()]
-
-print(f"  Months: {months[0]} to {months[-1]} ({len(months)} total)")
-
-db.close()
-
-# 4. Fold renamed / re-docked stations into one record each (see merge_stations.py)
-#    Merging compares first locations: a temporary dock often logs its last rides back at
-#    the original spot, so comparing current ones would fold it into the original.
-groups = merge_stations(stations, months)
-for name, info in stations.items():
-    info["lat"], info["lng"] = current_location(bins[name])
-print(f"  Merged {sum(len(a) for _, a in groups)} renamed station records into "
-      f"{len(groups)} stations ({len(stations)} stations remain)")
-
-# 5. Write JSON
-output = {
-    "months": months,
-    "stations": stations,
-    "dockless": dockless
-}
-
-out_path = Path(OUTPUT)
-with open(out_path, "w") as f:
-    json.dump(output, f, separators=(",", ":"))
-
-size_mb = out_path.stat().st_size / 1024 / 1024
-print(f"\nWrote {OUTPUT} ({size_mb:.1f} MB)")
-print("You're ready to build the viz!")
+if __name__ == "__main__":
+    # Import by name so worker processes can find read_month, including from a notebook
+    import extract_map_data
+    extract_map_data.main()

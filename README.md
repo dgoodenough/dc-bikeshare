@@ -9,7 +9,7 @@ that turned into an interactive month-by-month map of every station's ridership
 across the DC region, built to be lightweight and honestly just fun to scroll
 through.
 
-**29,903,302 trips, May 2020 to September 2026** (77 months), 956 docked stations plus
+**31,096,018 trips, May 2020 to November 2026** (79 months), 965 docked stations plus
 ~1,000 dockless e-bike grid cells. Python standard library plus one Leaflet HTML
 file: no pandas, no build tooling, no API keys.
 
@@ -19,7 +19,7 @@ file: no pandas, no build tooling, no API keys.
 
 - **Shows the mode change over time.** One marker per station, sized by ride volume
   and drawn as a pie of electric (teal) vs classic (blue) trips, with orange grid
-  cells for dockless e-bikes binned to ~1 km (the source rounds their coordinates). A month slider (2020-05 → 2026-09) with
+  cells for dockless e-bikes binned to ~1 km (the source rounds their coordinates). A month slider with
   play/speed controls and arrow-key stepping, and live totals per month. Click a
   station for a stacked bar chart of its monthly electric vs classic rides across
   the whole period, or a dockless cell for its monthly ride counts; clicking a bar
@@ -31,44 +31,39 @@ file: no pandas, no build tooling, no API keys.
   the map is a single self-contained HTML file with the data embedded. No
   dependencies to install, no server, no keys. It opens in any browser and should
   still run years from now. Lightweight-and-fun-to-scroll drove every choice.
-- **Reproducible from the raw source.** Three steps: download every monthly trip zip
-  from the public Capital Bikeshare bucket, normalize the column variants into one
-  SQLite schema, aggregate to station-months, and inline the result into the map. The
-  download step is incremental, so re-running picks up new months as they publish.
-  That also makes the natural next step easy: host it in my portfolio and let it
-  auto-refresh.
+- **Reproducible from the raw source.** One command downloads every monthly trip zip
+  from the public Capital Bikeshare bucket, aggregates about 30 million trips to
+  station-months in under a minute, and inlines the result into the map.
+- **Keeps itself current.** A GitHub Action checks for a new month, rebuilds the map,
+  and publishes it. If the new data looks wrong, it stops and leaves the map alone.
 
 ## How it works
 
 ```
-build_bikeshare_db.py   →  capitalbikeshare.db   (download + load all trips)
-extract_map_data.py     →  map_data.json         (aggregate to station-months, merge renamed stations)
+extract_map_data.py     →  map_data.json         (download, aggregate to station-months, merge renamed stations)
 build_viz.py            →  bikeshare_map.html     (embed JSON into the template)
 ```
 
 | File | Role |
 |---|---|
-| `build_bikeshare_db.py` | Downloads every monthly trip zip from the public Capital Bikeshare S3 bucket (`2020-05` → present), normalizes the column variants into one canonical schema, and loads them into a SQLite DB with derived columns (`start_date`, `start_hour`, `year_month`, `is_electric`), 10 indexes, and a `station_summary` view. Stdlib only. |
-| `extract_map_data.py` | Queries the DB into a compact `map_data.json`: per-station monthly electric/classic counts, plus dockless e-bike rides grid-binned to ~1 km cells. Places each station where its latest rides start. |
+| `update_map.py` | The one command to run. If a new month is out, runs both steps above, checks that past months haven't changed and the new one isn't suspiciously small, and updates the figures in this README. |
+| `extract_map_data.py` | Reads the monthly zips in parallel into a compact `map_data.json`: per-station monthly electric/classic counts, plus dockless e-bike rides grid-binned to ~1 km cells. Places each station where its latest rides start. |
 | `merge_stations.py` | Folds records that are one physical dock into one station: renames ("Lee Hwy" → "Langston Blvd"), typo variants, and short closures where a dock comes back under a new name. The rule is within 30 m (100 m if the names match apart from punctuation), almost never active in the same month, and at most 12 months apart. Called by `extract_map_data.py`. |
 | `build_viz.py` | Inlines `map_data.json` into the Leaflet HTML template and writes `bikeshare_map.html`. |
-| `bikeshare_explore.ipynb` | Notebook that ran the full pipeline end to end, with recorded outputs: trips per month, top stations, bike-type and member/casual splits, hour-of-day, and electric-share leaders. |
-
-The generated data (`capitalbikeshare.db`, ~10 GB, and the `raw/` zips, ~900 MB) is
-`.gitignore`d and fully reproducible:
+| `.github/workflows/update-map.yml` | Runs `update_map.py` on the 6th, 10th and 15th of each month and publishes any change. Can also be started by hand from the Actions tab. |
+| `build_bikeshare_db.py` | Downloads the zips. Run on its own, it also loads every trip into a SQLite DB for exploring (`start_date`, `start_hour`, `year_month`, `is_electric`, 10 indexes, and a `station_summary` view). The map doesn't need the DB. |
+| `bikeshare_explore.ipynb` | Notebook of queries against that DB, with recorded outputs from March 2026: trips per month, top stations, bike-type and member/casual splits, hour-of-day, and electric-share leaders. |
 
 ```bash
-python build_bikeshare_db.py   # ~900 MB of downloads, builds the 10 GB DB
-python extract_map_data.py     # writes map_data.json
-python build_viz.py            # writes bikeshare_map.html
+python update_map.py           # ~1.1 GB of downloads the first time, then rebuilds the map
+python build_bikeshare_db.py   # optional: the 10 GB DB for the notebook
 ```
 
-`build_bikeshare_db.py` is incremental: it skips any monthly zip already present in
-`raw/` and stops cleanly at the first month not yet published. The committed
-`map_data.json` and `bikeshare_map.html` are snapshots through September 2026, so you can
-open the map immediately without rebuilding anything. If the background map is blank when
-you open the file from disk, run `python -m http.server` in this folder and go to
-`http://localhost:8000`: OpenStreetMap expects requests to come from a web page.
+The downloads (`raw/`) and the DB are `.gitignore`d. `map_data.json` and
+`bikeshare_map.html` are committed, so you can open the map without running anything.
+If its background is blank when opened from disk, run `python -m http.server` in this
+folder and go to `http://localhost:8000`: OpenStreetMap expects requests to come from
+a web page.
 
 ## Data source and attribution
 

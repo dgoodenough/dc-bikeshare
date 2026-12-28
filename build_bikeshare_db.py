@@ -113,6 +113,30 @@ def download_file(url, dest_path):
         raise
 
 
+def download_all(raw_dir):
+    """Download every published month not already in raw_dir. Returns [(year, month, path)]."""
+    raw_dir.mkdir(exist_ok=True)
+    downloaded_files = []
+    for year, month, url, filename in generate_file_urls():
+        dest = raw_dir / filename
+        label = f"{year}-{month:02d}"
+
+        if dest.exists() and zipfile.is_zipfile(dest):
+            print(f"  [{label}] Already downloaded, skipping.")
+            downloaded_files.append((year, month, dest))
+            continue
+
+        print(f"  [{label}] Downloading {filename}...")
+        if download_file(url, dest):
+            downloaded_files.append((year, month, dest))
+        else:
+            print(f"  [{label}] Not available (probably not published yet). Stopping.")
+            break
+
+    print(f"\n  Total files: {len(downloaded_files)}")
+    return downloaded_files
+
+
 def normalize_row(header_map, raw_row):
     """
     Map a raw CSV row (dict) to our canonical schema.
@@ -171,7 +195,6 @@ def main():
     os.chdir(script_dir)
 
     raw_dir = Path(RAW_DIR)
-    raw_dir.mkdir(exist_ok=True)
 
     db_path = Path(DB_NAME)
 
@@ -181,24 +204,7 @@ def main():
     print("=" * 60)
     print(f"\nDownloading monthly files from {START_YEAR}-{START_MONTH:02d} to present...\n")
 
-    downloaded_files = []
-    for year, month, url, filename in generate_file_urls():
-        dest = raw_dir / filename
-        label = f"{year}-{month:02d}"
-
-        if dest.exists() and zipfile.is_zipfile(dest):
-            print(f"  [{label}] Already downloaded, skipping.")
-            downloaded_files.append((year, month, dest))
-            continue
-
-        print(f"  [{label}] Downloading {filename}...")
-        if download_file(url, dest):
-            downloaded_files.append((year, month, dest))
-        else:
-            print(f"  [{label}] Not available (probably not published yet). Stopping.")
-            break
-
-    print(f"\n  Total files: {len(downloaded_files)}")
+    downloaded_files = download_all(raw_dir)
 
     if not downloaded_files:
         print("\nNo files downloaded. Check your internet connection and try again.")
