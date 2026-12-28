@@ -9,7 +9,7 @@ that turned into an interactive month-by-month map of every station's ridership
 across the DC region, built to be lightweight and honestly just fun to scroll
 through.
 
-**29,903,305 trips, May 2020 to September 2026** (77 months), 957 docked stations plus
+**29,903,302 trips, May 2020 to September 2026** (77 months), 956 docked stations plus
 ~1,000 dockless e-bike grid cells. Python standard library plus one Leaflet HTML
 file: no pandas, no build tooling, no API keys.
 
@@ -19,7 +19,7 @@ file: no pandas, no build tooling, no API keys.
 
 - **Shows the mode change over time.** One marker per station, sized by ride volume
   and drawn as a pie of electric (teal) vs classic (blue) trips, with orange grid
-  cells for dockless e-bikes binned to ~200m. A month slider (2020-05 → 2026-09) with
+  cells for dockless e-bikes binned to ~1 km (the source rounds their coordinates). A month slider (2020-05 → 2026-09) with
   play/speed controls and arrow-key stepping, and live totals per month. Click a
   station for a stacked bar chart of its monthly electric vs classic rides across
   the whole period, or a dockless cell for its monthly ride counts; clicking a bar
@@ -49,8 +49,8 @@ build_viz.py            →  bikeshare_map.html     (embed JSON into the templat
 | File | Role |
 |---|---|
 | `build_bikeshare_db.py` | Downloads every monthly trip zip from the public Capital Bikeshare S3 bucket (`2020-05` → present), normalizes the column variants into one canonical schema, and loads them into a SQLite DB with derived columns (`start_date`, `start_hour`, `year_month`, `is_electric`), 10 indexes, and a `station_summary` view. Stdlib only. |
-| `extract_map_data.py` | Queries the DB into a compact `map_data.json`: per-station monthly electric/classic counts, plus dockless e-bike rides grid-binned to ~200m cells. |
-| `merge_stations.py` | Folds records that are one physical dock into one station: renames ("Lee Hwy" → "Langston Blvd"), typo variants, and short closures where a dock comes back under a new name. The rule is within 30 m, almost never active in the same month, and at most 12 months apart. Called by `extract_map_data.py`; can also be run on `map_data.json` directly. |
+| `extract_map_data.py` | Queries the DB into a compact `map_data.json`: per-station monthly electric/classic counts, plus dockless e-bike rides grid-binned to ~1 km cells. Places each station where its latest rides start. |
+| `merge_stations.py` | Folds records that are one physical dock into one station: renames ("Lee Hwy" → "Langston Blvd"), typo variants, and short closures where a dock comes back under a new name. The rule is within 30 m (100 m if the names match apart from punctuation), almost never active in the same month, and at most 12 months apart. Called by `extract_map_data.py`. |
 | `build_viz.py` | Inlines `map_data.json` into the Leaflet HTML template and writes `bikeshare_map.html`. |
 | `bikeshare_explore.ipynb` | Notebook that ran the full pipeline end to end, with recorded outputs: trips per month, top stations, bike-type and member/casual splits, hour-of-day, and electric-share leaders. |
 
@@ -66,14 +66,16 @@ python build_viz.py            # writes bikeshare_map.html
 `build_bikeshare_db.py` is incremental: it skips any monthly zip already present in
 `raw/` and stops cleanly at the first month not yet published. The committed
 `map_data.json` and `bikeshare_map.html` are snapshots through September 2026, so you can
-open the map immediately without rebuilding anything.
+open the map immediately without rebuilding anything. If the background map is blank when
+you open the file from disk, run `python -m http.server` in this folder and go to
+`http://localhost:8000`: OpenStreetMap expects requests to come from a web page.
 
 ## Data source and attribution
 
 Trip data: [Capital Bikeshare System Data](https://capitalbikeshare.com/system-data),
 published under the [Capital Bikeshare Data License Agreement](https://ride.capitalbikeshare.com/data-license-agreement).
 This repository contains only derived aggregates and the code that produces them.
-Basemap tiles © OpenStreetMap contributors, © CARTO.
+Basemap tiles © OpenStreetMap contributors.
 
 ## License
 

@@ -13,18 +13,19 @@ and the other starting. Two docks that really coexist side by side are active to
 for years, so they never meet the overlap rule. A temporary relocation a block or more
 away is left alone.
 
-The merged station takes the name and location of the most recently active record.
+Names that match apart from case, punctuation or a missing "St" are allowed up to
+MAX_SAME_NAME_DISTANCE_M, and are merged first.
 
-Usage:
-    python merge_stations.py          # merge in place in map_data.json
-    (also called by extract_map_data.py, so rebuilds keep the merges)
+The merged station takes the name of the most recently active record. Distances use
+whatever lat/lng the records carry; extract_map_data.py passes each station's first
+location, then places the merged stations at their current one.
 """
 
-import json
 import math
-import sys
+import re
 
 MAX_DISTANCE_M = 30
+MAX_SAME_NAME_DISTANCE_M = 100
 MAX_OVERLAP_MONTHS = 2
 MAX_GAP_MONTHS = 12
 
@@ -35,8 +36,26 @@ def _distance_m(a, b):
     return math.hypot(dx, dy)
 
 
+def _name_key(name):
+    """Name without case, punctuation or "St", so typo variants compare equal."""
+    words = re.sub(r"[^a-z0-9]+", " ", name.lower().replace("&", " and ")).split()
+    return " ".join(w for w in words if w not in ("st", "and"))
+
+
 def merge_stations(stations, months):
     """Merge in place. Returns a list of (kept_name, [absorbed names]) groups."""
+    # Matching names first: a short-lived typo then joins its own station, not
+    # whichever other dock happens to be closest
+    absorbed_by = {}
+    for same_name in (True, False):
+        for keep, absorbed in _merge_pass(stations, months, same_name):
+            for n in absorbed:
+                absorbed_by.setdefault(keep, []).extend([*absorbed_by.pop(n, []), n])
+    return sorted(absorbed_by.items())
+
+
+def _merge_pass(stations, months, same_name):
+    max_distance = MAX_SAME_NAME_DISTANCE_M if same_name else MAX_DISTANCE_M
     month_idx = {m: i for i, m in enumerate(months)}
 
     def active(info):
@@ -44,6 +63,7 @@ def merge_stations(stations, months):
 
     names = [n for n in stations if active(stations[n])]
     act = {n: active(stations[n]) for n in names}
+    keys = {n: _name_key(n) for n in names}
 
     parent = {n: n for n in names}
 
@@ -55,7 +75,9 @@ def merge_stations(stations, months):
 
     for i, a in enumerate(names):
         for b in names[i + 1:]:
-            if _distance_m(stations[a], stations[b]) > MAX_DISTANCE_M:
+            if same_name and keys[a] != keys[b]:
+                continue
+            if _distance_m(stations[a], stations[b]) > max_distance:
                 continue
             A, B = act[a], act[b]
             if len(set(A) & set(B)) > MAX_OVERLAP_MONTHS:
@@ -88,19 +110,4 @@ def merge_stations(stations, months):
             del stations[n]
         merged.append((keep, absorbed))
 
-    merged.sort(key=lambda g: g[0])
     return merged
-
-
-if __name__ == "__main__":
-    path = sys.argv[1] if len(sys.argv) > 1 else "map_data.json"
-    with open(path) as f:
-        data = json.load(f)
-    before = len(data["stations"])
-    groups = merge_stations(data["stations"], data["months"])
-    for keep, absorbed in groups:
-        print(f"  {keep}  <-  {' | '.join(absorbed)}")
-    print(f"Merged {sum(len(a) for _, a in groups)} records into {len(groups)} stations "
-          f"({before} -> {len(data['stations'])})")
-    with open(path, "w") as f:
-        json.dump(data, f, separators=(",", ":"))
