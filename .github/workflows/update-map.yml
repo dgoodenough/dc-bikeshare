@@ -23,6 +23,20 @@ jobs:
         with:
           python-version: "3.12"
       - run: python update_map.py
+      # A map that doesn't work is not published. Skipped when there is no new month.
+      - name: Look for a new month
+        id: changed
+        run: git diff --quiet || echo "yes=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        if: steps.changed.outputs.yes
+        with:
+          node-version: "22"
+      - name: Drive the new map
+        if: steps.changed.outputs.yes
+        run: |
+          npm install --no-save --no-audit --no-fund playwright@1.63.0 leaflet@1.9.4
+          npx playwright install --with-deps chromium
+          node --test tests/browser/*.test.js
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

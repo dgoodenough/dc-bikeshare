@@ -22,3 +22,4 @@ capitalbikeshare.db
 *.db-wal
 *.db-shm
 raw/
+node_modules/
