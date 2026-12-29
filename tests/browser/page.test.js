@@ -127,6 +127,47 @@ pageTest("the heatmap draws, follows the month slider and turns off", async page
   assert.ok(await page.locator(".leaflet-marker-icon").count() > 100);
 });
 
+const FEED = {
+  station_information: { data: { stations: [
+    { station_id: "a", name: "Columbus Circle / Union Station", lat: 38.89696, lon: -77.00493 },
+    { station_id: "b", name: "Just <b>opened</b>", lat: 38.91, lon: -77.04 },
+    { station_id: "c", name: "Out of service", lat: 38.92, lon: -77.03 }] } },
+  station_status: { last_updated: 1798576780, data: { stations: [
+    { station_id: "a", is_installed: 1, is_renting: 1, num_bikes_available: 9, num_ebikes_available: 4, num_docks_available: 3 },
+    { station_id: "b", is_installed: 1, is_renting: 1, num_bikes_available: 2, num_ebikes_available: 0, num_docks_available: 8 },
+    { station_id: "c", is_installed: 1, is_renting: 0, num_bikes_available: 5, num_ebikes_available: 5, num_docks_available: 0 }] } },
+  free_bike_status: { data: { bikes: [
+    { bike_id: "x", lat: 38.9, lon: -77.03, is_reserved: 0, is_disabled: 0, current_range_meters: 16090 }] } }
+};
+
+pageTest("the live view shows the feed, and the slider leaves it", async page => {
+  await page.route(/gbfs\.lyft\.com/, route =>
+    route.fulfill({ json: FEED[route.request().url().match(/(\w+)\.json/)[1]] }));
+  await page.click("#btnLive");
+  await page.waitForFunction(() => /As of/.test(document.getElementById("liveStatus").textContent));
+  assert.equal(await text(page, "#monthLabel"), "Live");
+  const stats = {};
+  for (const id of ["statStations", "statTotal", "statElectric", "statClassic", "statDockless"]) stats[id] = await text(page, "#" + id);
+  // Bikes at a station that isn't renting don't count as available
+  assert.deepEqual(stats, { statStations: "3", statTotal: "2", statElectric: "4", statClassic: "7", statDockless: "1" });
+  for (const [i, title] of ["Columbus Circle / Union Station", "Just <b>opened</b>"].entries()) {
+    await page.evaluate(i => stationMarkers[i].fire("click"), i);
+    assert.equal(await text(page, "#chartTitle"), title);
+  }
+  await page.locator("#slider").evaluate(el => { el.value = 0; el.dispatchEvent(new Event("input")); });
+  assert.equal(await text(page, "#monthLabel"), months[0]);
+  assert.equal(await page.locator("#btnLive").getAttribute("aria-pressed"), "false");
+  assert.equal(await text(page, "#statTotalLabel"), "Rides");
+});
+
+pageTest("the live view says so when the feed is down", async page => {
+  await page.route(/gbfs\.lyft\.com/, route => route.abort());
+  await page.click("#btnLive");
+  await page.waitForFunction(() => /reach the live feed/.test(document.getElementById("liveStatus").textContent));
+  await page.click("#btnHeat");
+  assert.match(await text(page, "#heatHalf"), /[1-9]/);
+});
+
 test("the address people share leads to the map", () => {
   assert.match(fs.readFileSync(path.join(SITE, "index.html"), "utf8"), /url=bikeshare_map\.html/);
 });

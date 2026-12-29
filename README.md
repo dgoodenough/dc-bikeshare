@@ -39,6 +39,9 @@ file: no pandas, no build tooling, no API keys.
 - **Goes back to the start.** Every ride since the system opened in September 2010. The
   source doesn't record bike type before April 2020, so earlier rides all show as
   classic, including the few e-bikes of the 2018-19 pilot.
+- **Shows what's there now.** The live view has the e-bikes, classic bikes and empty
+  docks at every station and each parked dockless e-bike, read from Capital Bikeshare's
+  public feed every minute. This is the one part that needs a connection to their servers.
 - **Runs on nothing, on purpose.** The whole pipeline is standard-library Python, and
   the map is a single self-contained HTML file with the data embedded. No
   dependencies to install, no server, no keys. It opens in any browser and should
