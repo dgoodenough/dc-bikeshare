@@ -140,31 +140,51 @@ const FEED = {
     { bike_id: "x", lat: 38.9, lon: -77.03, is_reserved: 0, is_disabled: 0, current_range_meters: 16090 }] } }
 };
 
-pageTest("the live view shows the feed, and the slider leaves it", async page => {
+pageTest("the live part shows the feed and only its own controls", async page => {
   await page.route(/gbfs\.lyft\.com/, route =>
     route.fulfill({ json: FEED[route.request().url().match(/(\w+)\.json/)[1]] }));
   await page.click("#btnLive");
   await page.waitForFunction(() => /As of/.test(document.getElementById("liveStatus").textContent));
-  assert.equal(await text(page, "#monthLabel"), "Live");
+  assert.equal(await text(page, "#monthLabel"), "Live now");
+  const shown = sel => page.locator(sel).isVisible();
+  for (const id of ["#btnPlay", "#btnSpeed", "#slider", "#btnHeat", "#btnRank", "#btnArea", "#btnSystem"]) {
+    assert.equal(await shown(id), false, id);
+  }
   const stats = {};
   for (const id of ["statStations", "statTotal", "statElectric", "statClassic", "statDockless"]) stats[id] = await text(page, "#" + id);
   // Bikes at a station that isn't renting don't count as available
   assert.deepEqual(stats, { statStations: "3", statTotal: "2", statElectric: "4", statClassic: "7", statDockless: "1" });
-  for (const [i, title] of ["Columbus Circle / Union Station", "Just <b>opened</b>"].entries()) {
+  for (const [i, title, counts] of [[0, "Columbus Circle / Union Station", "4 E-bikes 5 Classic 3 Empty docks"],
+                                    [1, "Just <b>opened</b>", "0 E-bikes 2 Classic 8 Empty docks"]]) {
     await page.evaluate(i => stationMarkers[i].fire("click"), i);
-    assert.equal(await text(page, "#chartTitle"), title);
+    assert.equal(await text(page, "#liveTitle"), title);
+    assert.equal((await text(page, "#liveCounts")).replace(/\s*\n\s*/g, " "), counts);
+    assert.equal(await shown("#liveHistory"), i === 0);
   }
-  await page.locator("#slider").evaluate(el => { el.value = 0; el.dispatchEvent(new Event("input")); });
-  assert.equal(await text(page, "#monthLabel"), months[0]);
-  assert.equal(await page.locator("#btnLive").getAttribute("aria-pressed"), "false");
+  // The keys that move the months do nothing here
+  await page.keyboard.press("ArrowLeft");
+  assert.equal(await text(page, "#monthLabel"), "Live now");
+
+  await page.fill("#search", "union station");
+  await page.keyboard.press("Enter");
+  assert.equal(await text(page, "#liveTitle"), "Columbus Circle / Union Station");
+  await page.click("#liveHistory");
+  assert.equal(await text(page, "#chartTitle"), "Columbus Circle / Union Station");
+  assert.equal(await text(page, "#monthLabel"), months.at(-1));
   assert.equal(await text(page, "#statTotalLabel"), "Rides");
+  assert.equal(await shown("#livePanel"), false);
+  assert.equal(await shown("#btnPlay"), true);
 });
 
 pageTest("the live view says so when the feed is down", async page => {
   await page.route(/gbfs\.lyft\.com/, route => route.abort());
   await page.click("#btnLive");
   await page.waitForFunction(() => /reach the live feed/.test(document.getElementById("liveStatus").textContent));
+  await page.click("#btnHistory");
   await page.click("#btnHeat");
+  // The history comes back as it was left
+  await page.click("#btnLive");
+  await page.click("#btnHistory");
   assert.match(await text(page, "#heatHalf"), /[1-9]/);
 });
 

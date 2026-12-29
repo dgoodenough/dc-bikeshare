@@ -161,6 +161,30 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
     display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px;
     background: #16213e; border-bottom: 1px solid #0f3460; position: relative; z-index: 1300;
   }
+  .modes { display: flex; border: 1px solid #1a4080; border-radius: 6px; overflow: hidden; margin-right: 8px; }
+  .modes button {
+    display: flex; align-items: center; justify-content: center; gap: 7px; background: #0f1830; border: none;
+    color: #a0a0b8; font: inherit; font-size: 14px; font-weight: 600; padding: 7px 16px; cursor: pointer; white-space: nowrap;
+  }
+  .modes button:hover { color: #e0e0e0; }
+  .modes button[aria-pressed=true] { background: #e94560; color: #fff; }
+  .modes button:focus-visible { outline: 2px solid #4a9eff; outline-offset: -3px; }
+  .live-dot { width: 8px; height: 8px; border-radius: 50%; background: #e94560; }
+  .live .live-dot { background: #fff; animation: pulse 2s infinite; }
+  @keyframes pulse { 50% { opacity: 0.35; } }
+  @media (prefers-reduced-motion: reduce) { .live .live-dot { animation: none; } }
+  .play-buttons { display: flex; gap: 8px; }
+  .live .history-only, body:not(.live) .live-status { display: none; }
+  .live .controls { height: 76px; }
+  .live .month-label { text-align: left; font-size: 24px; }
+  .live-status { font-size: 12px; color: #a0a0b8; }
+  .live-panel { width: min(300px, calc(100vw - 32px)); gap: 10px; }
+  .live-panel .btn { align-self: flex-start; }
+  .live-counts { display: flex; gap: 22px; font-size: 12px; color: #a0a0b8; }
+  .live-counts b { display: block; font-size: 24px; line-height: 1.2; color: #e0e0e0; font-variant-numeric: tabular-nums; }
+  .live-counts .tip-electric { color: #00d4aa; }
+  .live-counts .tip-classic { color: #4a9eff; }
+
   .search { position: relative; flex: 0 1 340px; }
   .search input {
     width: 100%; background: #0f1830; border: 1px solid #1a4080; border-radius: 4px;
@@ -215,13 +239,15 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
   }
 
   @media (max-width: 760px) {
+    .modes { flex: 1 0 100%; margin-right: 0; }
+    .modes button { flex: 1; }
     .search { flex: 1 0 100%; }
     .toolbar { gap: 6px; }
     .toolbar .btn { flex: 1 1 auto; padding: 6px 3px; font-size: 12px; }
     .list-panel { top: auto; bottom: 16px; left: 16px; right: 16px; width: auto; max-height: 65%; }
-    .controls { height: auto; padding: 10px 16px 14px; }
+    .controls, .live .controls { height: auto; padding: 10px 16px 14px; }
     .controls-top { flex-wrap: wrap; gap: 6px 12px; }
-    .month-label { font-size: 22px; min-width: 0; }
+    .month-label, .live .month-label { font-size: 22px; min-width: 0; }
     .stats { order: 1; width: 100%; flex-wrap: wrap; gap: 2px 14px; font-size: 12px; }
   }
 </style>
@@ -232,16 +258,19 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
 <body>
 
 <div class="toolbar">
+  <div class="modes" role="group" aria-label="What the map shows">
+    <button id="btnHistory" aria-pressed="true">Ride history</button>
+    <button id="btnLive" aria-pressed="false"><i class="live-dot"></i>Live now</button>
+  </div>
   <div class="search">
     <input id="search" type="text" placeholder="Search stations" aria-label="Search stations" autocomplete="off"
       role="combobox" aria-expanded="false" aria-controls="searchResults" aria-autocomplete="list">
     <ul class="search-results" id="searchResults" role="listbox" aria-label="Matching stations"></ul>
   </div>
-  <button class="btn" id="btnSystem">System ridership</button>
-  <button class="btn" id="btnRank" aria-expanded="false">Rankings</button>
-  <button class="btn" id="btnArea">Select area</button>
-  <button class="btn" id="btnHeat" aria-pressed="false">Heatmap</button>
-  <button class="btn" id="btnLive" aria-pressed="false">Live</button>
+  <button class="btn history-only" id="btnSystem">System ridership</button>
+  <button class="btn history-only" id="btnRank" aria-expanded="false">Rankings</button>
+  <button class="btn history-only" id="btnArea">Select area</button>
+  <button class="btn history-only" id="btnHeat" aria-pressed="false">Heatmap</button>
 </div>
 
 <div class="map-wrap">
@@ -260,6 +289,16 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
   <div class="tabs" id="listTabs"></div>
   <div class="list-note" id="listNote"></div>
   <ol class="rank-list" id="rankList"></ol>
+</div>
+
+<div class="chart-panel live-panel" id="livePanel" role="region" aria-labelledby="liveTitle">
+  <div class="chart-head">
+    <div class="chart-title" id="liveTitle"></div>
+    <button class="icon-btn" id="liveClose" aria-label="Close station">&times;</button>
+  </div>
+  <div class="live-counts" id="liveCounts"></div>
+  <button class="btn" id="liveHistory">See ride history</button>
+  <div class="chart-hint" id="liveNew">New station, no ride history yet</div>
 </div>
 
 <div class="chart-panel" id="chartPanel" role="dialog" aria-labelledby="chartTitle">
@@ -282,7 +321,10 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
 
 <div class="controls">
   <div class="controls-top">
-    <div class="month-label" id="monthLabel"></div>
+    <div>
+      <div class="month-label" id="monthLabel"></div>
+      <div class="live-status" id="liveStatus" role="status"></div>
+    </div>
     <div class="stats">
       <div>Stations: <span class="stat-total" id="statStations">0</span></div>
       <div><em id="statTotalLabel">Rides</em>: <span class="stat-total" id="statTotal">0</span></div>
@@ -290,12 +332,12 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
       <div>Classic: <span class="stat-classic" id="statClassic">0</span></div>
       <div>Dockless: <span class="stat-dockless" id="statDockless">0</span></div>
     </div>
-    <div style="display:flex;gap:8px;">
+    <div class="play-buttons history-only">
       <button class="btn" id="btnPlay">&#9654; Play</button>
       <button class="btn" id="btnSpeed">1x</button>
     </div>
   </div>
-  <div class="slider-row">
+  <div class="slider-row history-only">
     <input type="range" id="slider" min="0" max="70" value="0">
   </div>
 </div>
@@ -413,8 +455,6 @@ function clearMarkers() {
 function renderMonth(monthIdx) {
   const ym = MONTHS[monthIdx];
 
-  // The slider, Play and the charts all lead here, and all mean leaving the live view
-  if (view === 'live') setView(null);
   clearMarkers();
 
   let totalRides = 0, totalElectric = 0, totalClassic = 0, totalDockless = 0, activeStations = 0;
@@ -619,46 +659,78 @@ function showHeatLegend() {
     el('div', { class: 'legend-options' }, ...options));
 }
 
-// Switches what the map shows. The caller draws the month when leaving the live view.
-function setView(next) {
-  if (view === 'heat') heat.layer.remove();
-  if (view === 'live') stopLive();
-  view = next;
-  for (const [id, name] of [['btnHeat', 'heat'], ['btnLive', 'live']]) {
-    const button = document.getElementById(id);
-    button.classList.toggle('active', view === name);
-    button.setAttribute('aria-pressed', view === name);
-  }
+function toggleHeat() {
+  view = view === 'heat' ? null : 'heat';
+  showHistory();
+}
+document.getElementById('btnHeat').addEventListener('click', toggleHeat);
+
+// Draws the ride history as bubbles or as a heatmap
+function showHistory() {
+  const button = document.getElementById('btnHeat');
+  button.classList.toggle('active', view === 'heat');
+  button.setAttribute('aria-pressed', view === 'heat');
   if (view === 'heat') {
     if (!heat) setUpHeat();
     showHeatLegend();
     heat.layer.addTo(map);
-  } else if (view === 'live') {
-    startLive();
+    zoomToCity();
   } else {
+    if (heat) heat.layer.remove();
     showBubbleLegend();
   }
-  // Too much overlaps at the opening zoom
-  if (view && map.getZoom() < 12) map.setView([38.905, -77.03], 12);
+  renderMonth(parseInt(slider.value));
 }
 
-function toggleView(name) {
-  setView(view === name ? null : name);
-  if (view !== 'live') renderMonth(parseInt(slider.value));
+// Too much overlaps at the opening zoom
+function zoomToCity() {
+  if (map.getZoom() < 12) map.setView([38.905, -77.03], 12);
 }
-document.getElementById('btnHeat').addEventListener('click', () => toggleView('heat'));
-document.getElementById('btnLive').addEventListener('click', () => toggleView('live'));
+
+// The page has two parts, ride history and live. Each shows only its own controls, and
+// the history comes back as it was left.
+function setLive(on) {
+  if (on === (view === 'live')) return;
+  document.body.classList.toggle('live', on);
+  document.getElementById('btnLive').setAttribute('aria-pressed', on);
+  document.getElementById('btnHistory').setAttribute('aria-pressed', !on);
+  search.placeholder = on ? 'Search live stations' : 'Search stations';
+  // So a reload or a shared link opens the same part
+  history.replaceState(null, '', on ? '#live' : location.pathname + location.search);
+  if (on) {
+    if (playing) togglePlay();
+    stopLasso();
+    closeChart();
+    closeList();
+    if (area) area.shape.remove();
+    if (heat) heat.layer.remove();
+    historyView = view;
+    view = 'live';
+    zoomToCity();
+    startLive();
+  } else {
+    stopLive();
+    view = historyView;
+    if (area) area.shape.addTo(map).bringToBack();
+    showHistory();
+  }
+  map.invalidateSize();  // the bar below the map changes height
+}
+let historyView = null;
+document.getElementById('btnLive').addEventListener('click', () => setLive(true));
+document.getElementById('btnHistory').addEventListener('click', () => setLive(false));
 
 // Live view: what is at each station now, straight from Capital Bikeshare's public feed
 const LIVE_FEED = 'https://gbfs.lyft.com/gbfs/2.3/dca-cabi/en/';
 const LIVE_REFRESH_MS = 60000;  // the feed itself updates about once a minute
 let liveTimer = null, liveAsOf = null, liveLoaded = 0;
+let liveStations = [], livePicked = null;  // livePicked is the station_id the card shows
 
 function startLive() {
-  if (playing) togglePlay();
   clearMarkers();
   liveAsOf = null;
-  document.getElementById('monthLabel').textContent = 'Live';
+  document.getElementById('monthLabel').textContent = 'Live now';
+  document.getElementById('liveStatus').textContent = 'Loading…';
   document.getElementById('statTotalLabel').textContent = 'Without an e-bike';
   for (const id of ['statStations', 'statTotal', 'statElectric', 'statClassic', 'statDockless']) {
     document.getElementById(id).textContent = '–';
@@ -668,8 +740,7 @@ function startLive() {
     ...[['#00d4aa', 'E-bikes'], ['#4a9eff', 'Classic bikes'], ['#ff9f43', 'Dockless e-bike'], ['transparent', 'No bikes']]
       .map(([color, label]) => el('div', { class: 'legend-item' }, el('div', { class: 'legend-swatch',
         style: `background:${color}${color === 'transparent' ? ';border:2px solid #a0a0b8' : ''}` }), label)),
-    el('div', { class: 'legend-note' }, 'Circle size = bikes at the station'),
-    el('div', { class: 'legend-note', id: 'liveStatus', role: 'status' }, 'Loading…'));
+    el('div', { class: 'legend-note' }, 'Circle size = bikes at the station'));
   loadLive();
   liveTimer = setInterval(() => { if (!document.hidden) loadLive(); }, LIVE_REFRESH_MS);
 }
@@ -677,6 +748,8 @@ function startLive() {
 function stopLive() {
   clearInterval(liveTimer);
   liveTimer = null;
+  liveStations = [];
+  closeLiveCard();
 }
 
 // Coming back to a tab that was in the background
@@ -720,6 +793,7 @@ function liveTip(name, rows) {
 
 function drawLive(stations, statuses, bikes) {
   clearMarkers();
+  liveStations = [];
   const byId = new Map(stations.map(s => [s.station_id, s]));
   let count = 0, without = 0, electric = 0, classic = 0;
 
@@ -736,18 +810,24 @@ function drawLive(stations, statuses, bikes) {
     const r = e + c ? 5 + 2.2 * Math.sqrt(e + c) : 5;
     const html = e + c ? createPieSVG(e, c, r) : `<svg width="10" height="10"><circle cx="5" cy="5" r="3.5" fill="#fff" fill-opacity="0.6" stroke="#4b5068" stroke-width="2"/></svg>`;
     const rows = now.is_renting
-      ? [['E-bikes:', e, 'tip-electric'], ['Classic:', c, 'tip-classic'], ['Empty docks:', now.num_docks_available]]
+      ? [['E-bikes', e, 'tip-electric'], ['Classic', c, 'tip-classic'], ['Empty docks', now.num_docks_available]]
       : [['Not renting right now', '']];
+    const past = historyOf(station);
+    const live = { id: station.station_id, name: station.name, lat: station.lat, lng: station.lon, rows, past,
+      renting: now.is_renting, closed: false, recent: past ? past.recent : 0 };
+    liveStations.push(live);
     stationMarkers.push(L.marker([station.lat, station.lon], {
       icon: L.divIcon({ html, className: '', iconSize: [r * 2, r * 2], iconAnchor: [r, r] }),
       zIndexOffset: e + c ? 0 : -1000
     }).bindTooltip(liveTip(station.name, rows), { className: 'station-tooltip', direction: 'top', offset: [0, -r] })
-      .on('click', () => {
-        const history = historyOf(station);
-        if (history) openStation(history);
-        else openChart({ title: station.name, lead: 'New station with no ride history yet', keys: ['c', 'e'],
-          vals: monthlyRides([], []), at: { lat: station.lat, lng: station.lon } });
-      }).addTo(map));
+      .on('click', () => openLiveCard(live)).addTo(map));
+  }
+
+  // Keep an open card current
+  if (livePicked) {
+    const again = liveStations.find(s => s.id === livePicked);
+    if (again) openLiveCard(again);
+    else closeLiveCard();
   }
 
   for (const bike of bikes) {
@@ -764,6 +844,27 @@ function drawLive(stations, statuses, bikes) {
     document.getElementById(id).textContent = n.toLocaleString();
   }
 }
+
+function openLiveCard(live) {
+  livePicked = live.id;
+  document.getElementById('liveTitle').textContent = live.name;
+  document.getElementById('liveCounts').replaceChildren(...(live.renting
+    ? live.rows.map(([label, n, kind]) => el('div', {}, el('b', { class: kind || '' }, `${n}`), label))
+    : ['Not renting right now']));
+  const button = document.getElementById('liveHistory');
+  button.style.display = live.past ? '' : 'none';
+  button.onclick = () => { setLive(false); goToStation(live.past); };
+  document.getElementById('liveNew').style.display = live.past ? 'none' : '';
+  document.getElementById('livePanel').classList.add('open');
+  ringAt(live);
+}
+
+function closeLiveCard() {
+  livePicked = null;
+  document.getElementById('livePanel').classList.remove('open');
+  ringAt(null);
+}
+document.getElementById('liveClose').addEventListener('click', closeLiveCard);
 
 let zoomBefore = map.getZoom();
 map.on('zoomend', () => {
@@ -842,6 +943,13 @@ function openSystem() {
     keys: ['c', 'e', 'd'], vals: monthlyRides(stationList, docklessList) });
 }
 
+// Circles the station a panel is about
+function ringAt(at) {
+  if (ring) ring.remove();
+  ring = at ? L.circleMarker([at.lat, at.lng],
+    { radius: 24, color: '#e94560', weight: 3, fill: false, interactive: false }).addTo(map) : null;
+}
+
 function openChart(source) {
   const { title, lead, keys, vals, at, hint } = source;
   const active = MONTHS.filter((ym, i) => monthTotal(vals[i]) > 0);
@@ -878,9 +986,7 @@ function openChart(source) {
     untyped && 'Bike type wasn’t recorded before April 2020, so earlier rides all show as classic.', hint]
     .filter(Boolean).join(' ');
 
-  if (ring) { ring.remove(); ring = null; }
-  if (at) ring = L.circleMarker([at.lat, at.lng],
-    { radius: 24, color: '#e94560', weight: 3, fill: false, interactive: false }).addTo(map);
+  ringAt(at);
 
   if (isNarrow()) closeList();
   chartPanel.classList.add('open');
@@ -994,7 +1100,7 @@ function closeChart() {
   chartPanel.classList.remove('open', 'expanded');
   setExpanded(false);
   chart = null; chartCurrent = null;
-  if (ring) { ring.remove(); ring = null; }
+  ringAt(null);
 }
 document.getElementById('chartClose').addEventListener('click', closeChart);
 document.getElementById('btnSystem').addEventListener('click', openSystem);
@@ -1061,7 +1167,8 @@ let ranking = RANKINGS[0], area = null;
 
 function goToStation(s) {
   map.setView([s.lat, s.lng], Math.max(map.getZoom(), 15));
-  openStation(s);
+  if (view === 'live') openLiveCard(s);
+  else openStation(s);
 }
 
 function renderList() {
@@ -1216,7 +1323,7 @@ function runSearch() {
   const words = plain(search.value).split(' ').filter(Boolean);
   if (!words.length) return closeSearch();
   // Every typed word has to start a word of the name; open and busy stations come first
-  matches = stationList.filter(s => {
+  matches = (view === 'live' ? liveStations : stationList).filter(s => {
     const name = ' ' + plain(s.name);
     return words.every(w => name.includes(' ' + w));
   }).sort((a, b) => a.closed - b.closed || b.recent - a.recent).slice(0, 8);
@@ -1269,6 +1376,10 @@ document.addEventListener('keydown', (e) => {
   // A focused slider or button already handles these keys itself
   if (e.target === slider && e.key.startsWith('Arrow')) return;
   if (e.target.tagName === 'BUTTON' && e.key === ' ') return;
+  if (view === 'live') {
+    if (e.key === 'Escape') closeLiveCard();
+    return;
+  }
   if (e.key === 'ArrowLeft' && slider.value > 0) {
     slider.value = parseInt(slider.value) - 1;
     renderMonth(parseInt(slider.value));
@@ -1323,6 +1434,7 @@ btnSpeed.addEventListener('click', () => {
 // Open on the latest month; Play wraps around to the first
 slider.value = MONTHS.length - 1;
 renderMonth(MONTHS.length - 1);
+if (location.hash === '#live') setLive(true);
 </script>
 </body>
 </html>
