@@ -424,7 +424,7 @@ function renderMonth(monthIdx) {
     if (heatOn) {
       if (map.getZoom() < HEAT_DOT_ZOOM) continue;
       stationMarkers.push(L.circleMarker([s.lat, s.lng], {
-        radius: 4, color: '#2a0845', weight: 1, fillColor: '#fff', fillOpacity: 0.9
+        radius: 4, color: '#222', weight: 1, fillColor: '#fff', fillOpacity: 0.9
       }).bindTooltip(tooltipContent(s.name, e, c), { className: 'station-tooltip', direction: 'top' })
         .on('click', () => openStation(s)).addTo(map));
       continue;
@@ -482,7 +482,7 @@ const HEAT_CELL_M = 100;
 const HEAT_REACH_M = 3250;  // how far the sparsest band extends from a station
 const HEAT_DOT_ZOOM = 13;   // station dots would hide the bands when zoomed further out
 const HEAT_BLURS = [{ label: 'Detailed', m: 400 }, { label: 'Smooth', m: 1400 }];
-const HEAT_COLORS = ['#2a0845', '#431069', '#5c1d8b', '#7631a8', '#8f4bbf', '#a669d1', '#bc89e0', '#d1aaec', '#e4caf5', '#f3e6fb'];
+const HEAT_COLORS = ['#c4001d', '#e3341f', '#f4682c', '#fb9a33', '#fdc93a', '#f3e63c', '#c3dc3e', '#8bcb45', '#4fb548', '#1f9a48'];
 const HEAT_RGB = HEAT_COLORS.map(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)));
 let heatOn = false, heatBlur = HEAT_BLURS[0], heat = null;
 
@@ -516,7 +516,7 @@ function setUpHeat() {
     }).filter(b => b.xb > b.xa && b.yb > b.ya),
     // svgOverlay places any element, a canvas included
     layer: L.svgOverlay(canvas, [merc.unproject(L.point(x0, y1 - h * cell)), merc.unproject(L.point(x0 + w * cell, y1))],
-      { pane: 'heat', opacity: 0.75 })
+      { pane: 'heat', opacity: 0.55 })
   };
 }
 
@@ -582,7 +582,7 @@ function drawHeat(ym) {
     if (band === 255) return;
     if (band < 5) half++;
     img.data.set(HEAT_RGB[band], i * 4);
-    img.data[i * 4 + 3] = 255 - band * 15;  // paler bands let more of the street map through
+    img.data[i * 4 + 3] = 255 - band * 10;  // the outer bands cover the most map, so fade them a little
   });
   ctx.putImageData(img, 0, 0);
   document.getElementById('heatHalf').textContent =
