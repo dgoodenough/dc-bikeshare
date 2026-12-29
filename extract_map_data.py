@@ -1,7 +1,8 @@
 """
 Aggregate every monthly trip file into the compact JSON the map is built from.
 Reads the zips in raw/ directly (downloading any that are missing), one process per
-CPU core, so it doesn't need the SQLite DB and takes about a minute.
+CPU core, so it doesn't need the SQLite DB and takes about a minute. Rides from before
+May 2020 come from history.json.
 
 Usage (in notebook or terminal):
     %run extract_map_data.py
@@ -20,6 +21,7 @@ from build_bikeshare_db import RAW_DIR, download_all
 from merge_stations import merge_stations
 
 OUTPUT = "map_data.json"
+HISTORY = "history.json"  # rides before May 2020, from build_history.py
 
 # Dockless rides have no station name. The source rounds their coordinates to
 # 2 decimals, so 0.01 degree cells (~1 km) are as fine as they get.
@@ -124,8 +126,22 @@ def extract(zip_paths):
                 cell = cells.setdefault((lat, lng), {})
                 cell[ym] = cell.get(ym, 0) + n
 
+    with open(HISTORY, encoding="utf-8") as f:
+        history = json.load(f)
+    trips += history["trips"]
+    for name, old in history["stations"].items():
+        months.update(old["months"])
+        info = stations.setdefault(name, {"lat": None, "lng": None, "months": {}})
+        for ym, n in old["months"].items():
+            info["months"].setdefault(ym, {"e": 0, "c": 0})["c"] += n
+        # Stations still around in the newer files are placed from those
+        if name not in bins:
+            lat, lng = old["lat"], old["lng"]
+            bins[name] = {max(old["months"]): {(lat, lng): [1, lat, lng]}}
+
     months = sorted(months)
-    stations = dict(sorted(stations.items()))
+    stations = {name: {**info, "months": dict(sorted(info["months"].items()))}
+                for name, info in sorted(stations.items())}
 
     # Fold renamed / re-docked stations into one record each (see merge_stations.py).
     # Merging compares first locations: a temporary dock often logs its last rides back at

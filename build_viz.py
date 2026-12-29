@@ -279,7 +279,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
 
 <div class="controls">
   <div class="controls-top">
-    <div class="month-label" id="monthLabel">2020-05</div>
+    <div class="month-label" id="monthLabel"></div>
     <div class="stats">
       <div>Stations: <span class="stat-total" id="statStations">0</span></div>
       <div>Rides: <span class="stat-total" id="statTotal">0</span></div>
@@ -676,6 +676,8 @@ function niceMax(v) {
   return 40 * pow;
 }
 
+// The source files only record bike type from here on; earlier rides are all under classic
+const TYPES_FROM = Math.max(0, MONTHS.indexOf('2020-04'));
 const monthTotal = v => v.c + v.e + v.d;
 const sumMonths = vals => vals.reduce((a, v) => a + monthTotal(v), 0);
 
@@ -707,14 +709,16 @@ function openChart(source) {
   const { title, lead, keys, vals, at, hint } = source;
   const active = MONTHS.filter((ym, i) => monthTotal(vals[i]) > 0);
   const tot = sumMonths(vals);
-  const ebike = vals.reduce((a, v) => a + v.e + v.d, 0);
+  const typed = vals.slice(TYPES_FROM), typedRides = sumMonths(typed);
+  const ebike = typed.reduce((a, v) => a + v.e + v.d, 0);
+  const untyped = keys.includes('e') && sumMonths(vals.slice(0, TYPES_FROM)) > 0;
 
   chart = { title, vals, series: SERIES.filter(x => keys.includes(x.key)) };
   document.getElementById('chartTitle').textContent = title;
   document.getElementById('chartSub').textContent = [
     lead,
     tot ? `${tot.toLocaleString()} rides` : 'No rides',
-    tot && keys.length > 1 && `${Math.round(100 * ebike / tot)}% electric`,
+    typedRides && keys.length > 1 && `${Math.round(100 * ebike / typedRides)}% electric${untyped ? ' since April 2020' : ''}`,
     tot && `active ${active[0]} to ${active[active.length - 1]}`
   ].filter(Boolean).join(' · ');
 
@@ -733,7 +737,9 @@ function openChart(source) {
   const legendItems = chart.series.length < 2 ? [] : chart.series.map(x =>
     el('span', {}, el('i', { style: `background:${x.color}` }), x.label));
   document.getElementById('chartLegend').replaceChildren(...legendItems);
-  document.getElementById('chartHint').textContent = `Click a bar to jump the map to that month.${hint ? ' ' + hint : ''}`;
+  document.getElementById('chartHint').textContent = ['Click a bar to jump the map to that month.',
+    untyped && 'Bike type wasn’t recorded before April 2020, so earlier rides all show as classic.', hint]
+    .filter(Boolean).join(' ');
 
   if (ring) { ring.remove(); ring = null; }
   if (at) ring = L.circleMarker([at.lat, at.lng],
@@ -766,6 +772,12 @@ function drawChart() {
     svg.appendChild(t);
   }
 
+  // Years that fit, counting back from the latest so that one is always labelled
+  const labelled = new Set();
+  for (let i = MONTHS.length - 1, last = Infinity; i >= 0; i--) {
+    if (MONTHS[i].endsWith('-01') && (last - i) * step >= 38) labelled.add(last = i);
+  }
+
   MONTHS.forEach((ym, i) => {
     const x = CL + i * step + (step - barW) / 2;
     let below = 0;
@@ -778,10 +790,8 @@ function drawChart() {
         fill: color, rx: Math.min(1.5, barW / 3) }));
       below += n;
     }
-    // The first label is dropped when the next January would run into it
-    const nextJan = MONTHS.findIndex(m => m.endsWith('-01'));
-    if (ym.endsWith('-01') || (i === 0 && nextJan * step > 45)) {
-      const t = svgEl('text', { class: 'axis', x: CL + i * step + step / 2, y: CH - 6, 'text-anchor': i === 0 ? 'start' : 'middle' });
+    if (labelled.has(i)) {
+      const t = svgEl('text', { class: 'axis', x: CL + i * step + step / 2, y: CH - 6, 'text-anchor': 'middle' });
       t.textContent = ym.slice(0, 4);
       svg.appendChild(t);
     }
@@ -1173,7 +1183,9 @@ btnSpeed.addEventListener('click', () => {
   }
 });
 
-renderMonth(0);
+// Open on the latest month; Play wraps around to the first
+slider.value = MONTHS.length - 1;
+renderMonth(MONTHS.length - 1);
 </script>
 </body>
 </html>
