@@ -98,6 +98,33 @@ pageTest("search, rankings and the ridership chart open", async page => {
   await page.waitForSelector("#chartWrap svg");
 });
 
+pageTest("the heatmap draws, follows the month slider and turns off", async page => {
+  const bandAreas = () => page.evaluate(() => {
+    const bands = heatBands(MONTHS[slider.value], heatBlur.m), count = Array(10).fill(0);
+    for (const b of bands) if (b < 10) count[b]++;
+    return count;
+  });
+  const image = () => page.evaluate(() => heat.canvas.toDataURL());
+  await page.click("#btnHeat");
+  assert.equal(await page.locator(".leaflet-heat-pane canvas").count(), 1);
+  assert.match(await text(page, "#heatHalf"), /[1-9]/);
+  const first = await image();
+  await page.locator("#slider").evaluate((el, last) => {
+    el.value = last;
+    el.dispatchEvent(new Event("input"));
+  }, months.length - 1);
+  const latest = await image();
+  assert.notEqual(latest, first, "the heatmap did not change with the month");
+  const areas = await bandAreas();
+  assert.ok(areas.every((n, i) => n > 0 && (i === 0 || n >= areas[i - 1])),
+    `denser bands should cover less ground: ${areas}`);
+  await page.click(".legend-options .btn:not(.active)");
+  assert.notEqual(await image(), latest, "smoothing did not change the heatmap");
+  await page.click("#btnHeat");
+  assert.equal(await page.locator(".leaflet-heat-pane canvas").count(), 0);
+  assert.ok(await page.locator(".leaflet-marker-icon").count() > 100);
+});
+
 test("the address people share leads to the map", () => {
   assert.match(fs.readFileSync(path.join(SITE, "index.html"), "utf8"), /url=bikeshare_map\.html/);
 });

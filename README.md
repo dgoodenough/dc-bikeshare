@@ -33,6 +33,9 @@ file: no pandas, no build tooling, no API keys.
 - **Charts any area, or the whole system.** Draw a loop around an area to see its
   ridership history, and the rankings narrow to the stations inside it. The system
   chart adds up every station and dockless ride. Any chart can expand to fill the map.
+- **Shows where rides come from.** The heatmap ranks the ground from densest to
+  sparsest and colors it in ten bands, each holding 10% of that month's rides. It
+  follows the month slider, so you can play it and watch the center shift.
 - **Runs on nothing, on purpose.** The whole pipeline is standard-library Python, and
   the map is a single self-contained HTML file with the data embedded. No
   dependencies to install, no server, no keys. It opens in any browser and should

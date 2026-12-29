@@ -88,6 +88,14 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
     width: 14px; height: 14px; border-radius: 50%; flex-shrink: 0;
   }
 
+  .legend-title { font-weight: 700; }
+  .legend-note { font-size: 11px; color: #a0a0b8; line-height: 1.5; }
+  .legend-ramp { display: flex; margin-top: 4px; }
+  .legend-ramp i { flex: 1; height: 12px; }
+  .legend-ends { display: flex; justify-content: space-between; gap: 16px; }
+  .legend-options { display: flex; gap: 6px; margin-top: 6px; }
+  .legend-options .btn { flex: 1; padding: 3px 8px; font-size: 12px; }
+
   .station-tooltip {
     background: rgba(22, 33, 62, 0.95) !important;
     border: 1px solid #0f3460 !important;
@@ -207,7 +215,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
 
   @media (max-width: 760px) {
     .search { flex: 1 0 100%; }
-    .toolbar .btn { flex: 1; padding: 6px 4px; }
+    .toolbar .btn { flex: 1 1 auto; padding: 6px 4px; font-size: 12px; }
     .list-panel { top: auto; bottom: 16px; left: 16px; right: 16px; width: auto; max-height: 65%; }
     .controls { height: auto; padding: 10px 16px 14px; }
     .controls-top { flex-wrap: wrap; gap: 6px 12px; }
@@ -230,6 +238,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
   <button class="btn" id="btnSystem">System ridership</button>
   <button class="btn" id="btnRank" aria-expanded="false">Rankings</button>
   <button class="btn" id="btnArea">Select area</button>
+  <button class="btn" id="btnHeat" aria-pressed="false">Heatmap</button>
 </div>
 
 <div class="map-wrap">
@@ -314,17 +323,22 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
 
 // Legend
 const legend = L.control({ position: 'topright' });
-legend.onAdd = function() {
-  const div = L.DomUtil.create('div', 'legend');
-  div.innerHTML = `
+const legendBox = L.DomUtil.create('div', 'legend');
+legend.onAdd = () => {
+  L.DomEvent.disableClickPropagation(legendBox);
+  return legendBox;
+};
+legend.addTo(map);
+
+function showBubbleLegend() {
+  legendBox.innerHTML = `
     <div class="legend-item"><div class="legend-swatch" style="background:#00d4aa"></div> Electric</div>
     <div class="legend-item"><div class="legend-swatch" style="background:#4a9eff"></div> Classic</div>
     <div class="legend-item"><div class="legend-swatch" style="background:#ff9f43;opacity:0.6"></div> Dockless e-bike</div>
     <div style="margin-top:6px;font-size:11px;color:#888">Circle size = ride volume</div>
   `;
-  return div;
-};
-legend.addTo(map);
+}
+showBubbleLegend();
 
 // Flat lists for fast iteration
 const stationList = Object.entries(STATIONS).map(([name, info]) => ({
@@ -407,6 +421,15 @@ function renderMonth(monthIdx) {
     totalElectric += e;
     totalClassic += c;
 
+    if (heatOn) {
+      if (map.getZoom() < HEAT_DOT_ZOOM) continue;
+      stationMarkers.push(L.circleMarker([s.lat, s.lng], {
+        radius: 4, color: '#2a0845', weight: 1, fillColor: '#fff', fillOpacity: 0.9
+      }).bindTooltip(tooltipContent(s.name, e, c), { className: 'station-tooltip', direction: 'top' })
+        .on('click', () => openStation(s)).addTo(map));
+      continue;
+    }
+
     const r = pieRadius(total);
     const icon = L.divIcon({
       html: createPieSVG(e, c, r),
@@ -428,6 +451,7 @@ function renderMonth(monthIdx) {
     const cnt = dk.months[ym];
     if (!cnt) continue;
     totalDockless += cnt;
+    if (heatOn) continue;
 
     const r = pieRadius(cnt);
     const circle = L.circleMarker([dk.lat, dk.lng], {
@@ -440,6 +464,8 @@ function renderMonth(monthIdx) {
     docklessMarkers.push(circle);
   }
 
+  if (heatOn) drawHeat(ym);
+
   document.getElementById('monthLabel').textContent = ym;
   document.getElementById('statStations').textContent = activeStations.toLocaleString();
   document.getElementById('statTotal').textContent = totalRides.toLocaleString();
@@ -448,6 +474,166 @@ function renderMonth(monthIdx) {
   document.getElementById('statDockless').textContent = totalDockless.toLocaleString();
   markChartMonth(monthIdx);
 }
+
+// Heatmap: rides per km2 for the month, blurred, then ranked and cut into ten bands that
+// each hold 10% of rides. Worked out here rather than in map_data.json, so it always
+// matches the month on screen.
+const HEAT_CELL_M = 100;
+const HEAT_REACH_M = 3250;  // how far the sparsest band extends from a station
+const HEAT_DOT_ZOOM = 13;   // station dots would hide the bands when zoomed further out
+const HEAT_BLURS = [{ label: 'Detailed', m: 400 }, { label: 'Smooth', m: 1400 }];
+const HEAT_COLORS = ['#2a0845', '#431069', '#5c1d8b', '#7631a8', '#8f4bbf', '#a669d1', '#bc89e0', '#d1aaec', '#e4caf5', '#f3e6fb'];
+const HEAT_RGB = HEAT_COLORS.map(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)));
+let heatOn = false, heatBlur = HEAT_BLURS[0], heat = null;
+
+// The grid is laid out in the map's own projection, so the image lines up at every zoom
+function setUpHeat() {
+  const merc = L.Projection.SphericalMercator;
+  const cell = HEAT_CELL_M / Math.cos((minLat + maxLat) / 2 * Math.PI / 180);
+  const pad = (HEAT_REACH_M / HEAT_CELL_M + 2) * cell;
+  const sw = merc.project(L.latLng(minLat, minLng)), ne = merc.project(L.latLng(maxLat, maxLng));
+  const x0 = sw.x - pad, y1 = ne.y + pad;
+  const w = Math.ceil((ne.x + pad - x0) / cell), h = Math.ceil((y1 - sw.y + pad) / cell);
+  const at = (lat, lng) => {
+    const p = merc.project(L.latLng(lat, lng));
+    return [(p.x - x0) / cell, (y1 - p.y) / cell];
+  };
+  const canvas = el('canvas', { width: w, height: h });
+  const pane = map.createPane('heat');
+  pane.style.zIndex = 350;
+  pane.style.pointerEvents = 'none';
+  heat = {
+    w, h, canvas,
+    stations: stationList.map(s => {
+      const [x, y] = at(s.lat, s.lng);
+      return { months: s.months, x: Math.floor(x), y: Math.floor(y) };
+    }),
+    // The source rounds dockless rides to 0.01 degrees, so spread them over that square
+    dockless: docklessList.map(dk => {
+      const [xa, ya] = at(dk.lat + 0.005, dk.lng - 0.005), [xb, yb] = at(dk.lat - 0.005, dk.lng + 0.005);
+      return { months: dk.months, xa: Math.max(0, Math.round(xa)), xb: Math.min(w, Math.round(xb)),
+        ya: Math.max(0, Math.round(ya)), yb: Math.min(h, Math.round(yb)) };
+    }).filter(b => b.xb > b.xa && b.yb > b.ya),
+    // svgOverlay places any element, a canvas included
+    layer: L.svgOverlay(canvas, [merc.unproject(L.point(x0, y1 - h * cell)), merc.unproject(L.point(x0 + w * cell, y1))],
+      { pane: 'heat', opacity: 0.75 })
+  };
+}
+
+function gaussianBlur(src, w, h, sigma) {
+  const reach = Math.ceil(sigma * 3), kernel = [];
+  for (let i = -reach; i <= reach; i++) kernel.push(Math.exp(-i * i / (2 * sigma * sigma)));
+  const sum = kernel.reduce((a, k) => a + k, 0);
+  // Each cell with rides spreads its share along the row, then along the column
+  const pass = (from, step, lineStep, length, lines) => {
+    const to = new Float32Array(from.length);
+    for (let line = 0; line < lines; line++) {
+      for (let i = 0; i < length; i++) {
+        const v = from[line * lineStep + i * step] / sum;
+        if (v === 0) continue;
+        const a = Math.max(0, i - reach), b = Math.min(length - 1, i + reach);
+        for (let j = a; j <= b; j++) to[line * lineStep + j * step] += v * kernel[j - i + reach];
+      }
+    }
+    return to;
+  };
+  return pass(pass(src, 1, w, w, h), w, 1, h, w);
+}
+
+// Returns the band (0 densest to 9 sparsest, 255 none) of every grid cell
+function heatBands(ym, blurM) {
+  const { w, h, stations, dockless } = heat;
+  const rides = new Float32Array(w * h), near = new Uint8Array(w * h);
+  const reach = HEAT_REACH_M / HEAT_CELL_M;
+  for (const s of stations) {
+    const v = s.months[ym];
+    if (!v || v.e + v.c === 0) continue;
+    rides[s.y * w + s.x] += v.e + v.c;
+    for (let dy = -Math.floor(reach); dy <= reach; dy++) {
+      const dx = Math.floor(Math.sqrt(reach * reach - dy * dy)), row = (s.y + dy) * w + s.x;
+      near.fill(1, row - dx, row + dx + 1);
+    }
+  }
+  for (const b of dockless) {
+    const share = (b.months[ym] || 0) / ((b.xb - b.xa) * (b.yb - b.ya));
+    if (share) for (let y = b.ya; y < b.yb; y++) for (let x = b.xa; x < b.xb; x++) rides[y * w + x] += share;
+  }
+
+  const density = gaussianBlur(rides, w, h, blurM / HEAT_CELL_M);
+  const ranked = density.filter(v => v > 0).sort();
+  const total = ranked.reduce((a, v) => a + v, 0);
+  const cuts = [];
+  for (let i = ranked.length - 1, seen = 0; i >= 0 && cuts.length < 9; i--) {
+    seen += ranked[i];
+    if (seen >= total * (cuts.length + 1) / 10) cuts.push(ranked[i]);
+  }
+  return Uint8Array.from(density, (v, i) => {
+    let band = 0;
+    while (band < 9 && v < cuts[band]) band++;
+    return band < 9 || near[i] ? band : 255;
+  });
+}
+
+function drawHeat(ym) {
+  const bands = heatBands(ym, heatBlur.m);
+  const ctx = heat.canvas.getContext('2d'), img = ctx.createImageData(heat.w, heat.h);
+  let half = 0;
+  bands.forEach((band, i) => {
+    if (band === 255) return;
+    if (band < 5) half++;
+    img.data.set(HEAT_RGB[band], i * 4);
+    img.data[i * 4 + 3] = 255 - band * 15;  // paler bands let more of the street map through
+  });
+  ctx.putImageData(img, 0, 0);
+  document.getElementById('heatHalf').textContent =
+    `Half of this month's rides start in ${(half * (HEAT_CELL_M / 1000) ** 2).toFixed(1)} km²`;
+}
+
+function showHeatLegend() {
+  const options = HEAT_BLURS.map(blur => {
+    const button = el('button', { class: blur === heatBlur ? 'btn active' : 'btn', 'aria-pressed': blur === heatBlur,
+      title: `Blurred over about ${blur.m} m` }, blur.label);
+    button.addEventListener('click', () => {
+      heatBlur = blur;
+      showHeatLegend();
+      renderMonth(parseInt(slider.value));
+      legendBox.querySelector('.btn.active').focus();
+    });
+    return button;
+  });
+  legendBox.replaceChildren(
+    el('div', { class: 'legend-title' }, 'Each color = 10% of rides'),
+    el('div', { class: 'legend-ramp' }, ...HEAT_COLORS.map(c => el('i', { style: `background:${c}` }))),
+    el('div', { class: 'legend-note legend-ends' }, el('span', {}, 'Densest'), el('span', {}, 'Sparsest')),
+    el('div', { class: 'legend-note', id: 'heatHalf' }),
+    el('div', { class: 'legend-options' }, ...options));
+}
+
+function toggleHeat() {
+  heatOn = !heatOn;
+  if (!heat) setUpHeat();
+  const button = document.getElementById('btnHeat');
+  button.classList.toggle('active', heatOn);
+  button.setAttribute('aria-pressed', heatOn);
+  if (heatOn) {
+    showHeatLegend();
+    heat.layer.addTo(map);
+    // The inner bands are specks at the opening zoom
+    if (map.getZoom() < 12) map.setView([38.905, -77.03], 12);
+  } else {
+    showBubbleLegend();
+    heat.layer.remove();
+  }
+  renderMonth(parseInt(slider.value));
+}
+document.getElementById('btnHeat').addEventListener('click', toggleHeat);
+
+let zoomBefore = map.getZoom();
+map.on('zoomend', () => {
+  const crossed = (zoomBefore < HEAT_DOT_ZOOM) !== (map.getZoom() < HEAT_DOT_ZOOM);
+  zoomBefore = map.getZoom();
+  if (heatOn && crossed) renderMonth(parseInt(slider.value));
+});
 
 // Chart panel: stacked monthly rides for a station, a dockless cell, a selected area or
 // the whole system. Every source becomes one {e, c, d} per month.
