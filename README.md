@@ -64,6 +64,7 @@ build_viz.py            →  bikeshare_map.html     (embed JSON into the templat
 | `merge_stations.py` | Folds records that are one physical dock into one station: renames ("Lee Hwy" → "Langston Blvd"), typo variants, and short closures where a dock comes back under a new name. The rule is within 30 m (100 m if the names match apart from punctuation), almost never active in the same month, and at most 12 months apart. Called by `extract_map_data.py`. |
 | `build_viz.py` | Inlines `map_data.json` into the Leaflet HTML template and writes `bikeshare_map.html`. |
 | `.github/workflows/update-map.yml` | Runs `update_map.py` on the 6th, 10th and 15th of each month and publishes any change. Can also be started by hand from the Actions tab. |
+| `log_bikes.py` | Saves how many e-bikes and classic bikes are at each station from the live feed, which keeps no history. `.github/workflows/log-bikes.yml` runs it about every 15 minutes and stores the files on the [`ebike-log`](https://github.com/dgoodenough/dc-bikeshare/tree/ebike-log) branch. The map doesn't use them yet. |
 | `build_bikeshare_db.py` | Downloads the zips. Run on its own, it also loads every trip into a SQLite DB for exploring (`start_date`, `start_hour`, `year_month`, `is_electric`, 10 indexes, and a `station_summary` view). The map doesn't need the DB. |
 | `bikeshare_explore.ipynb` | Notebook of queries against that DB, with recorded outputs from March 2026: trips per month, top stations, bike-type and member/casual splits, hour-of-day, and electric-share leaders. |
 

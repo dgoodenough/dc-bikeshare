@@ -1,0 +1,49 @@
+name: Log bikes
+
+# Saves how many e-bikes are at each station to the ebike-log branch, which keeps
+# the 96 commits a day out of main and doesn't rebuild the site.
+
+on:
+  schedule:
+    # Off the quarter hours, when GitHub is busiest. Runs can still start late or be skipped.
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: log-bikes
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  REPO: repos/${{ github.repository }}
+  BRANCH: ebike-log
+
+jobs:
+  log:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 log_bikes.py snapshot
+      - name: Start the branch if it doesn't exist
+        run: |
+          if gh api "$REPO/git/ref/heads/$BRANCH" --silent 2>/dev/null; then exit 0; fi
+          text="Bikes at every Capital Bikeshare station, saved about every 15 minutes by log_bikes.py on the main branch. Files are YYYY/MM/DD/HHMM.csv, in UTC."
+          tree=$(jq -n --arg text "$text" '{tree: [{path: "README.md", mode: "100644", type: "blob", content: $text}]}' |
+            gh api "$REPO/git/trees" --input - --jq .sha)
+          commit=$(gh api "$REPO/git/commits" -f message="Start the e-bike log" -f tree="$tree" --jq .sha)
+          gh api "$REPO/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$commit" --silent
+      # Through the API, so runs never have to download the whole log
+      - name: Save the snapshot
+        run: |
+          [ -d snapshot ] || exit 0
+          cd snapshot
+          find . -name '*.csv' | sed 's|^\./||' | while read -r file; do
+            saved=$(gh api "$REPO/contents/$file?ref=$BRANCH" --jq .sha 2>/dev/null) || saved=""
+            if [ "$saved" = "$(git hash-object "$file")" ]; then continue; fi
+            base64 -w0 "$file" > ../content
+            jq -n --rawfile content ../content --arg message "Log $file" --arg branch "$BRANCH" --arg sha "$saved" \
+              '{$message, $branch, $content} + (if $sha == "" then {} else {$sha} end)' |
+              gh api -X PUT "$REPO/contents/$file" --input - --silent
+          done
