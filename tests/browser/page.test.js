@@ -104,15 +104,17 @@ pageTest("the heatmap draws, follows the month slider and turns off", async page
     for (const b of bands) if (b < 10) count[b]++;
     return count;
   });
+  const setMonth = i => page.locator("#slider").evaluate((el, i) => {
+    el.value = i;
+    el.dispatchEvent(new Event("input"));
+  }, i);
   const image = () => page.evaluate(() => heat.canvas.toDataURL());
   await page.click("#btnHeat");
   assert.equal(await page.locator(".leaflet-heat-pane canvas").count(), 1);
   assert.match(await text(page, "#heatHalf"), /[1-9]/);
+  await setMonth(0);
   const first = await image();
-  await page.locator("#slider").evaluate((el, last) => {
-    el.value = last;
-    el.dispatchEvent(new Event("input"));
-  }, months.length - 1);
+  await setMonth(months.length - 1);
   const latest = await image();
   assert.notEqual(latest, first, "the heatmap did not change with the month");
   const areas = await bandAreas();
