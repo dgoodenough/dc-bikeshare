@@ -6,7 +6,7 @@ name: Log bikes
 on:
   schedule:
     # Off the quarter hours, when GitHub is busiest. Runs can still start late or be skipped.
-    - cron: "7,22,37,52 * * * *"
+    - cron: "4,19,34,49 * * * *"
   workflow_dispatch:
 
 permissions:
