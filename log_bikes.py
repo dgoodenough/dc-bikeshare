@@ -1,12 +1,14 @@
 """
-Save how many e-bikes and classic bikes are at every station right now, from Capital
-Bikeshare's live feed. The feed keeps no history, so a GitHub Action
+Save how many e-bikes and classic bikes are at every station right now, and where the
+dockless e-bikes are parked, from Capital Bikeshare's live feed. The feed keeps no history, so a GitHub Action
 (.github/workflows/log-bikes.yml) runs this every 15 minutes and stores the files on the
 ebike-log branch.
 
 Writes to the given folder:
-    YYYY/MM/DD/HHMM.csv   one row per station, named for the feed's own time in UTC
-    stations.csv          station numbers, names, locations and dock counts
+    YYYY/MM/DD/HHMM.csv            one row per station, named for the feed's own time in UTC
+    YYYY/MM/DD/HHMM-dockless.csv   one row per parked dockless e-bike. The feed seems to keep a
+                                   bike's id while it stays parked, so ids show how long it sat
+    stations.csv                   station numbers, names, locations and dock counts
 
 Usage:
     python log_bikes.py FOLDER
@@ -35,7 +37,7 @@ def fetch(name, feed=FEED):
             error = e
             time.sleep(5 * (attempt + 1))
     # The feed being down now and then isn't worth a failed run and an email
-    print(f"::warning::Couldn't read {name}, so this snapshot is skipped: {error}")
+    print(f"::warning::Couldn't read {name}, so it's missing from this snapshot: {error}")
     sys.exit(0)
 
 
@@ -69,6 +71,12 @@ def main(folder, feed=FEED):
                      for s in info.values()))
     print(f"{updated:%Y-%m-%d %H:%M} UTC: {len(rows)} stations, {sum(r[1] for r in rows):,} e-bikes, "
           f"{sum(r[2] for r in rows):,} classic, {sum(r[1] == 0 for r in rows)} stations without an e-bike")
+
+    # Last, so the station counts are kept if this part of the feed is down
+    parked = [[b["bike_id"][:8], round(b["lat"], 5), round(b["lon"], 5), round(b["current_range_meters"] / 1000, 1)]
+              for b in fetch("free_bike_status", feed)["data"]["bikes"]]
+    write_csv(Path(folder) / f"{updated:%Y/%m/%d/%H%M}-dockless.csv", ["bike", "lat", "lng", "range_km"], sorted(parked))
+    print(f"{len(parked):,} dockless e-bikes")
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 name: Log bikes
 
-# Saves how many e-bikes are at each station to the ebike-log branch, which keeps
-# the 96 commits a day out of main and doesn't rebuild the site.
+# Saves how many e-bikes are at each station, and where dockless ones are parked, to the
+# ebike-log branch, which keeps about 200 commits a day out of main and doesn't rebuild the site.
 
 on:
   schedule:
