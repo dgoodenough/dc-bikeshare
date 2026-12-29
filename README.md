@@ -1,0 +1,1 @@
+Bikes at every Capital Bikeshare station, saved about every 15 minutes by log_bikes.py on the main branch. Files are YYYY/MM/DD/HHMM.csv, in UTC.
