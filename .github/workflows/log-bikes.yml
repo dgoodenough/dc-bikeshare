@@ -3,15 +3,25 @@ name: Log bikes
 # Saves how many e-bikes are at each station, and where dockless ones are parked, to the
 # ebike-log branch, which keeps about 200 commits a day out of main and doesn't rebuild the site.
 
+# GitHub's own schedule runs late or not at all, so each run takes a snapshot every
+# 15 minutes for five and a half hours, then starts the next run. To stop the log,
+# disable this workflow on the Actions tab and cancel the run in progress.
+
 on:
   schedule:
-    # Off the quarter hours, when GitHub is busiest. Runs can still start late or be skipped.
-    - cron: "4,19,34,49 * * * *"
+    # Only a backup, to restart the log if a run ever fails to start the next one
+    - cron: "19 */3 * * *"
   workflow_dispatch:
+    inputs:
+      snapshots:
+        description: Snapshots to take before starting the next run (22 at most)
+        default: "22"
 
 permissions:
   contents: write
+  actions: write  # to start the next run
 
+# One run at a time. The next one waits for this one to end.
 concurrency: log-bikes
 
 env:
@@ -22,10 +32,9 @@ env:
 jobs:
   log:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
-      - run: python3 log_bikes.py snapshot
       - name: Start the branch if it doesn't exist
         run: |
           if gh api "$REPO/git/ref/heads/$BRANCH" --silent 2>/dev/null; then exit 0; fi
@@ -34,16 +43,18 @@ jobs:
             gh api "$REPO/git/trees" --input - --jq .sha)
           commit=$(gh api "$REPO/git/commits" -f message="Start the e-bike log" -f tree="$tree" --jq .sha)
           gh api "$REPO/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$commit" --silent
-      # Through the API, so runs never have to download the whole log
-      - name: Save the snapshot
+      - name: Take a snapshot every 15 minutes
+        id: log
+        env:
+          SNAPSHOTS: ${{ inputs.snapshots || 22 }}
         run: |
-          [ -d snapshot ] || exit 0
-          cd snapshot
-          find . -name '*.csv' | sed 's|^\./||' | while read -r file; do
-            saved=$(gh api "$REPO/contents/$file?ref=$BRANCH" --jq .sha 2>/dev/null) || saved=""
-            if [ "$saved" = "$(git hash-object "$file")" ]; then continue; fi
-            base64 -w0 "$file" > ../content
-            jq -n --rawfile content ../content --arg message "Log $file" --arg branch "$BRANCH" --arg sha "$saved" \
-              '{$message, $branch, $content} + (if $sha == "" then {} else {$sha} end)' |
-              gh api -X PUT "$REPO/contents/$file" --input - --silent
+          failed=0
+          for i in $(seq "$SNAPSHOTS"); do
+            sleep $((900 - $(date +%s) % 900))
+            bash save_snapshot.sh || { sleep 20; bash save_snapshot.sh; } || { echo "::error::Snapshot $i failed"; failed=1; }
           done
+          exit $failed
+      # Also after a failed snapshot, but not if the run never got as far as taking any
+      - name: Start the next run
+        if: ${{ !cancelled() && steps.log.outcome != 'skipped' }}
+        run: gh api -X POST "$REPO/actions/workflows/log-bikes.yml/dispatches" -f ref=main
